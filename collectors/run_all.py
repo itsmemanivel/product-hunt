@@ -87,7 +87,12 @@ def run(config: CollectorConfig | None = None) -> Path:
         object_store.upload_file(input_path, input_key)
         object_store.upload_file(manifest_path, manifest_key)
         for entry in manifests:
-            source_path = Path(entry["path"])
+            source_path_value = entry.get("path")
+            if not source_path_value:
+                # Failed collectors have a manifest entry but no raw JSONL file.
+                # Keep the failure in manifest.json without aborting the run.
+                continue
+            source_path = Path(source_path_value)
             object_store.upload_file(source_path, f"runs/{config.run_id}/raw/{source_path.name}")
 
     payload = {
