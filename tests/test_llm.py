@@ -1,0 +1,33 @@
+from product_hunt.llm import _normalize_model_data, _response_json
+from product_hunt.schemas import Observation, Opportunity
+
+
+class Response:
+    content = "```json\n{\"source\": \"rss\"}\n```"
+
+
+def test_response_json_unwraps_markdown_json():
+    assert _response_json(Response()) == {"source": "rss"}
+
+
+def test_observation_normalizes_model_vocabulary():
+    value = _normalize_model_data(Observation, {
+        "kind": "feature request",
+        "willingness_to_pay": None,
+        "severity": "minor",
+        "commercial_signal": None,
+    })
+    assert value["kind"] == "context"
+    assert value["willingness_to_pay"] == "unknown"
+    assert value["severity"] == "low"
+    assert value["commercial_signal"] == "unknown"
+
+
+def test_opportunity_normalizes_scores_and_review():
+    value = _normalize_model_data(Opportunity, {
+        "score": {"demand": 0.5, "frequency": 0.2},
+        "review": "hold",
+    })
+    assert value["score"]["demand"] == 8
+    assert value["score"]["frequency"] == 2
+    assert value["review"]["free"] == "hold"

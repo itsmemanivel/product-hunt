@@ -1,0 +1,42 @@
+name: build and publish collector image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/Dockerfile"
+      - "cloud/collector_requirements.txt"
+      - "cloud/collector_loop.py"
+      - "collectors/**"
+      - "src/product_hunt/schemas.py"
+      - "src/product_hunt/storage.py"
+      - "pyproject.toml"
+      - ".github/workflows/build-collector-image.yml"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push collector image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: cloud/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/product-hunt-collector:latest
+            ghcr.io/${{ github.repository_owner }}/product-hunt-collector:${{ github.sha }}

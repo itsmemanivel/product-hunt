@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from .llm import LocalOllama
+from .schemas import ClusterAssignments, Observation, Opportunity, Score, RejectionReview
+
+
+class GraphState(TypedDict, total=False):
+    run_id: str
+    documents: list[dict]
+    observations: list[dict]
+    opportunities: list[dict]
+    coverage_notes: list[str]
+    errors: list[str]
+
+
+def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | None = None):
+    model = llm or LocalOllama()
+
+    def extract(state: GraphState) -> dict:
+        observations: list[dict] = []
+        errors: list[str] = list(state.get("errors", []))
+        for document in state.get("documents", []):
+            try:
+                result = model.structured(
+                    Observation,
+                    "Extract one evidence record from this source. Never infer missing facts; use null or unknown. Keep the exact quote short and contiguous.",
+                    document,
+                )
+                observations.append(result.model_dump())
+            except Exception as exc:
+                source = document.get("source", "unknown")
+                document_id = document.get("document_id", "unknown")
+                errors.append(f"extract skipped {source}/{document_id}: {type(exc).__name__}")
+        return {"observations": observations, "errors": errors}
+
+    def cluster(state: GraphState) -> dict:
+        observations = state.get("observations", [])
+        if not observations:
+            return {"observations": []}
+        assignments = model.structured(
+            ClusterAssignments,
+            "Group observations only when they describe the same customer job, trigger, failure, workaround, and desired outcome. Use stable lowercase hyphenated job slugs. Keep distinct businesses separate.",
+            observations,
+        )
+        by_id = {item.get("observation_id"): item for item in observations}
+        for assignment in assignments.assignments:
+            item = by_id.get(assignment.observation_id)
+            if item:
+                item["cluster"] = assignment.cluster
+                item["aliases"] = assignment.aliases
+        return {"observations": list(by_id.values())}
+
+    def score(state: GraphState) -> dict:
+        opportunities: list[dict] = []
+        by_cluster: dict[str, list[dict]] = {}
+        for item in state.get("observations", []):
+            if item.get("problem"):
+                by_cluster.setdefault(item.get("cluster") or "unclustered", []).append(item)
+        for cluster_name, items in by_cluster.items():
+            opportunity = model.structured(
+                Opportunity,
+                "Create one evidence-backed opportunity. Score only supported evidence. Keep unknown facts null. The rejection review must remain hold until the adversarial node runs.",
+                {"cluster": cluster_name, "observations": items, "review": RejectionReview().model_dump(), "score": Score(demand=0, frequency=0, severity=0, payment=0, gap=0, reach=0, feasibility=0, recurring=0, interests=0).model_dump()},
+            )
+            opportunities.append(opportunity.model_dump())
+        return {"opportunities": opportunities}
+
+    def reject(state: GraphState) -> dict:
+        updated: list[dict] = []
+        for item in state.get("opportunities", []):
+            review = model.structured(
+                RejectionReview,
+                "Your sole responsibility is to disprove this opportunity. Identify free substitutes, duplicate evidence, weak purchase signals, platform risk, low frequency, acquisition difficulty, and feature commoditization. Use hold when evidence is unavailable.",
+                {"opportunity": item, "documents": state.get("documents", []), "observations": state.get("observations", [])},
+            )
+            item["review"] = review.model_dump()
+            updated.append(item)
+        return {"opportunities": updated}
+
+    def publish(state: GraphState) -> dict:
+        survivors = []
+        for item in state.get("opportunities", []):
+            review = item.get("review", {})
+            score = sum(item.get("score", {}).get(key, 0) for key in (
+                "demand", "frequency", "severity", "payment", "gap", "reach",
+                "feasibility", "recurring", "interests",
+            ))
+            if isinstance(score, int) and score >= 80 and all(review.get(k) == "pass" for k in ("free", "independence", "purchases", "platform", "frequency", "acquisition", "feature")):
+                survivors.append(item)
+        return {"opportunities": survivors[:3]}
+
+    graph = StateGraph(GraphState)
+    graph.add_node("extract", extract)
+    graph.add_node("cluster", cluster)
+    graph.add_node("score", score)
+    graph.add_node("reject", reject)
+    graph.add_node("publish", publish)
+    graph.add_edge(START, "extract")
+    graph.add_edge("extract", "cluster")
+    graph.add_edge("cluster", "score")
+    graph.add_edge("score", "reject")
+    graph.add_edge("reject", "publish")
+    graph.add_edge("publish", END)
+    if checkpoint_path:
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        path = Path(checkpoint_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path, check_same_thread=False)
+        checkpointer = SqliteSaver(connection)
+        checkpointer.setup()
+        return graph.compile(checkpointer=checkpointer)
+    return graph.compile()

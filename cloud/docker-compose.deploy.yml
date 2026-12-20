@@ -1,0 +1,9 @@
+services:
+  collectors:
+    image: ${COLLECTOR_IMAGE:?Set COLLECTOR_IMAGE to the published collector image}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PRODUCT_HUNT_DATA_DIR: /tmp/product-hunt
+      COLLECTOR_INTERVAL_SECONDS: ${COLLECTOR_INTERVAL_SECONDS:-3600}

@@ -1,0 +1,13 @@
+{
+  "run_id": "sample-2026-12-19",
+  "documents": [
+    {
+      "source": "reddit",
+      "source_url": "https://example.com/post",
+      "published_at": "2026-12-19",
+      "title": "Manual reconciliation workflow",
+      "author": "example-user",
+      "text": "I reconcile invoices manually every week and wish there was a better workflow."
+    }
+  ]
+}
