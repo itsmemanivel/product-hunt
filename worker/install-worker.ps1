@@ -3,8 +3,8 @@ param(
   [string]$TaskName = "ProductHuntResearchWorker"
 )
 
-$python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
-$alternatePython = Join-Path $ProjectRoot ".venv310\Scripts\python.exe"
+$python = Join-Path $ProjectRoot ".venv310\Scripts\python.exe"
+$alternatePython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $python) -and (Test-Path $alternatePython)) { $python = $alternatePython }
 if (-not (Test-Path $python)) { throw "Python environment not found. Expected .venv or .venv310 under $ProjectRoot" }
 
