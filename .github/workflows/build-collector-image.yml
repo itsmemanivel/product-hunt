@@ -21,13 +21,20 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          # Fetch the branch ref explicitly. This avoids transient GitHub
-          # failures when the event SHA is not immediately fetchable by hash.
-          ref: ${{ github.ref_name }}
-          fetch-depth: 1
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/zipball/${GITHUB_REF_NAME}" \
+            --output /tmp/product-hunt-source.zip
+          mkdir -p /tmp/product-hunt-source
+          unzip -q /tmp/product-hunt-source.zip -d /tmp/product-hunt-source
+          source_dir="$(find /tmp/product-hunt-source -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          cp -a "${source_dir}/." "${GITHUB_WORKSPACE}/"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
