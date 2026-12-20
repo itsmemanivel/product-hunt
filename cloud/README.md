@@ -132,8 +132,8 @@ docker compose -f docker-compose.deploy.yml logs -f collectors
 ```
 
 Set `COLLECTOR_SOURCES` to the sources for which you have approved credentials.
-The default process runs once per hour; set `COLLECTOR_INTERVAL_SECONDS` to a
-larger value while testing. Use a managed PostgreSQL/object store adapter for
+The default process runs every six hours; set `COLLECTOR_INTERVAL_SECONDS` to
+another value when needed. Use a managed PostgreSQL/object store adapter for
 shared cloud state; the local SQLite artifact store is only a development
 fallback.
 
