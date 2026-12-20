@@ -28,11 +28,13 @@ class LocalOllama:
 
     def structured(self, schema: Type[T], system: str, payload: object) -> T:
         field_names = ", ".join(schema.model_fields)
+        contract = _structured_contract(schema)
         prompt = (
             f"{system}\n\n"
             "Return exactly one JSON data object. Do not return a JSON schema, and do not include "
             "keys named properties, required, type, definitions, or $defs. "
-            f"The top-level object must contain these fields: {field_names}.\n\n"
+            f"The top-level object must contain these fields: {field_names}.\n"
+            f"{contract}\n"
             f"Input data:\n{json.dumps(payload, default=str, ensure_ascii=False)}"
         )
         last_error: Exception | None = None
@@ -49,9 +51,22 @@ class LocalOllama:
                 prompt = (
                     f"{system}\n\nYour previous response was invalid. Return only one concrete JSON object "
                     f"with these top-level fields: {field_names}. Never return a schema or markdown.\n\n"
+                    f"{contract}\n"
                     f"Input data:\n{json.dumps(payload, default=str, ensure_ascii=False)}"
                 )
         raise ValueError(f"Ollama returned invalid {schema.__name__} JSON after 2 attempts") from last_error
+
+
+def _structured_contract(schema: Type[T]) -> str:
+    """Add a compact contract for schemas that are difficult for local models."""
+    if schema.__name__ == "Opportunity":
+        return (
+            "For Opportunity, include score as an object with integer fields "
+            "demand, frequency, severity, payment, gap, reach, feasibility, recurring, interests; "
+            "include review as an object with string fields free, independence, purchases, platform, "
+            "frequency, acquisition, feature, summary. Use null for unknown optional scalar fields."
+        )
+    return ""
 
 
 def _normalize_model_data(schema: Type[T], data: object) -> object:
@@ -72,6 +87,36 @@ def _normalize_model_data(schema: Type[T], data: object) -> object:
         }:
             normalized["commercial_signal"] = "unknown"
     elif schema.__name__ == "Opportunity":
+        normalized.setdefault("cluster", "unclustered")
+        normalized.setdefault("problem", "Unknown problem")
+        normalized.setdefault("customer", "Unknown customer")
+        if not isinstance(normalized.get("score"), dict):
+            normalized["score"] = {}
+        if not isinstance(normalized.get("review"), dict):
+            normalized["review"] = {}
+        normalized["score"] = {
+            "demand": 0,
+            "frequency": 0,
+            "severity": 0,
+            "payment": 0,
+            "gap": 0,
+            "reach": 0,
+            "feasibility": 0,
+            "recurring": 0,
+            "interests": 0,
+            **normalized["score"],
+        }
+        normalized["review"] = {
+            "free": "hold",
+            "independence": "hold",
+            "purchases": "hold",
+            "platform": "hold",
+            "frequency": "hold",
+            "acquisition": "hold",
+            "feature": "hold",
+            "summary": "",
+            **normalized["review"],
+        }
         score = normalized.get("score")
         if isinstance(score, dict):
             maxima = {

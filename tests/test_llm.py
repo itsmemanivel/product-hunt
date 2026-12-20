@@ -31,3 +31,13 @@ def test_opportunity_normalizes_scores_and_review():
     assert value["score"]["demand"] == 8
     assert value["score"]["frequency"] == 2
     assert value["review"]["free"] == "hold"
+
+
+def test_opportunity_supplies_missing_nested_defaults():
+    value = _normalize_model_data(Opportunity, {
+        "problem": "Manual work",
+    })
+    assert value["cluster"] == "unclustered"
+    assert value["customer"] == "Unknown customer"
+    assert value["score"]["payment"] == 0
+    assert value["review"]["platform"] == "hold"
