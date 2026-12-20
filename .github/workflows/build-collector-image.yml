@@ -2,7 +2,7 @@ name: build and publish collector image
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
     paths:
       - "cloud/Dockerfile"
       - "cloud/collector_requirements.txt"
