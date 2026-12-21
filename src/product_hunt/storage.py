@@ -151,6 +151,12 @@ class CloudJobStore:
                     "UPDATE jobs SET status = %s, error = %s, updated_at = now() WHERE job_id = %s",
                     (status, error, job_id),
                 )
+                if status in {"completed", "failed"}:
+                    cur.execute(
+                        "UPDATE research_runs SET status = %s, completed_at = now() "
+                        "WHERE run_id = (SELECT run_id FROM jobs WHERE job_id = %s)",
+                        (status, job_id),
+                    )
 
     def heartbeat(self, worker_id: str, capabilities: list[str]) -> None:
         with self._connect() as con:
