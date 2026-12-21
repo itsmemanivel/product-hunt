@@ -73,15 +73,20 @@ def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | No
 
     def reject(state: GraphState) -> dict:
         updated: list[dict] = []
+        errors: list[str] = list(state.get("errors", []))
         for item in state.get("opportunities", []):
-            review = model.structured(
-                RejectionReview,
-                "Your sole responsibility is to disprove this opportunity. Identify free substitutes, duplicate evidence, weak purchase signals, platform risk, low frequency, acquisition difficulty, and feature commoditization. Use hold when evidence is unavailable.",
-                {"opportunity": item, "documents": state.get("documents", []), "observations": state.get("observations", [])},
-            )
+            try:
+                review = model.structured(
+                    RejectionReview,
+                    "Your sole responsibility is to disprove this opportunity. Identify free substitutes, duplicate evidence, weak purchase signals, platform risk, low frequency, acquisition difficulty, and feature commoditization. Use hold when evidence is unavailable.",
+                    {"opportunity": item, "documents": state.get("documents", []), "observations": state.get("observations", [])},
+                )
+            except Exception as exc:
+                review = RejectionReview(summary="Review unavailable; held for manual review.")
+                errors.append(f"rejection review skipped: {type(exc).__name__}")
             item["review"] = review.model_dump()
             updated.append(item)
-        return {"opportunities": updated}
+        return {"opportunities": updated, "errors": errors}
 
     def publish(state: GraphState) -> dict:
         survivors = []

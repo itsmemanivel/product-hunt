@@ -1,5 +1,5 @@
 from product_hunt.llm import _normalize_model_data, _response_json
-from product_hunt.schemas import Observation, Opportunity
+from product_hunt.schemas import ClusterAssignments, Observation, Opportunity, RejectionReview
 
 
 class Response:
@@ -41,3 +41,22 @@ def test_opportunity_supplies_missing_nested_defaults():
     assert value["customer"] == "Unknown customer"
     assert value["score"]["payment"] == 0
     assert value["review"]["platform"] == "hold"
+
+
+def test_cluster_assignments_normalizes_bare_array_and_missing_fields():
+    value = _normalize_model_data(ClusterAssignments, {
+        "assignments": [{"observation_id": "obs-1"}],
+    })
+    assert value["assignments"][0]["observation_id"] == "obs-1"
+    assert value["assignments"][0]["cluster"] == "unclustered"
+    assert value["assignments"][0]["aliases"] == []
+
+
+def test_rejection_review_supplies_safe_defaults():
+    value = _normalize_model_data(RejectionReview, {
+        "free": None,
+        "summary": 123,
+    })
+    assert value["free"] == "None"
+    assert value["platform"] == "hold"
+    assert value["summary"] == "123"

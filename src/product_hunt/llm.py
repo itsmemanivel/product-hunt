@@ -42,6 +42,10 @@ class LocalOllama:
             response = self.client.invoke(prompt)
             try:
                 data = _response_json(response)
+                if schema.__name__ == "ClusterAssignments" and isinstance(data, list):
+                    data = {"assignments": data}
+                elif schema.__name__ == "RejectionReview" and not isinstance(data, dict):
+                    data = {}
                 if isinstance(data, dict) and ("properties" in data or "$defs" in data or "required" in data):
                     raise ValueError("model returned schema metadata instead of a data object")
                 data = _normalize_model_data(schema, data)
@@ -65,6 +69,17 @@ def _structured_contract(schema: Type[T]) -> str:
             "demand, frequency, severity, payment, gap, reach, feasibility, recurring, interests; "
             "include review as an object with string fields free, independence, purchases, platform, "
             "frequency, acquisition, feature, summary. Use null for unknown optional scalar fields."
+        )
+    if schema.__name__ == "ClusterAssignments":
+        return (
+            "For ClusterAssignments, return an object with one key named assignments. "
+            "assignments must be an array of objects, each containing observation_id, cluster, "
+            "and aliases as an array. Use an empty array when no reliable assignment can be made."
+        )
+    if schema.__name__ == "RejectionReview":
+        return (
+            "For RejectionReview, return an object with exactly these string fields: free, independence, "
+            "purchases, platform, frequency, acquisition, feature, summary. Use hold when evidence is unavailable."
         )
     return ""
 
@@ -136,6 +151,36 @@ def _normalize_model_data(schema: Type[T], data: object) -> object:
             normalized["review"] = {key: "hold" for key in (
                 "free", "independence", "purchases", "platform", "frequency", "acquisition", "feature",
             )}
+    elif schema.__name__ == "ClusterAssignments":
+        assignments = normalized.get("assignments")
+        if not isinstance(assignments, list):
+            normalized["assignments"] = []
+        else:
+            normalized["assignments"] = [
+                {
+                    "observation_id": item.get("observation_id", ""),
+                    "cluster": item.get("cluster", "unclustered"),
+                    "aliases": item.get("aliases", []) if isinstance(item.get("aliases", []), list) else [],
+                    "rationale": item.get("rationale"),
+                }
+                for item in assignments
+                if isinstance(item, dict)
+            ]
+    elif schema.__name__ == "RejectionReview":
+        normalized = {
+            "free": "hold",
+            "independence": "hold",
+            "purchases": "hold",
+            "platform": "hold",
+            "frequency": "hold",
+            "acquisition": "hold",
+            "feature": "hold",
+            "summary": "",
+            **normalized,
+        }
+        for key in ("free", "independence", "purchases", "platform", "frequency", "acquisition", "feature", "summary"):
+            if not isinstance(normalized[key], str):
+                normalized[key] = str(normalized[key])
     return normalized
 
 
