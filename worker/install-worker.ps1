@@ -1,6 +1,7 @@
 param(
   [string]$ProjectRoot = (Resolve-Path "$PSScriptRoot\.."),
-  [string]$TaskName = "ProductHuntResearchWorker"
+  [string]$TaskName = "ProductHuntResearchWorker",
+  [string]$TrayTaskName = "ProductHuntResearchTray"
 )
 
 $python = Join-Path $ProjectRoot ".venv310\Scripts\python.exe"
@@ -46,5 +47,32 @@ try {
 } finally {
   Remove-Item -LiteralPath $xmlPath -Force -ErrorAction SilentlyContinue
 }
+
+$pythonw = Join-Path (Split-Path $python -Parent) "pythonw.exe"
+if (Test-Path $pythonw) {
+  $escapedPythonw = [System.Security.SecurityElement]::Escape($pythonw)
+  $trayXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.4">
+  <RegistrationInfo><Description>Product Hunt worker progress tray icon.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>$env:USERDOMAIN\$env:USERNAME</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings><Hidden>true</Hidden><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><AllowStartOnDemand>true</AllowStartOnDemand></Settings>
+  <Actions Context="Author"><Exec><Command>$escapedPythonw</Command><Arguments>-m worker.tray_app</Arguments><WorkingDirectory>$escapedProjectRoot</WorkingDirectory></Exec></Actions>
+</Task>
+"@
+  $trayXmlPath = Join-Path $env:TEMP "product-hunt-worker-tray-task.xml"
+  $trayXml | Set-Content -LiteralPath $trayXmlPath -Encoding Unicode
+  try {
+    & schtasks.exe /Create /TN $TrayTaskName /XML $trayXmlPath /F | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "tray schtasks failed with exit code $LASTEXITCODE" }
+  } finally {
+    Remove-Item -LiteralPath $trayXmlPath -Force -ErrorAction SilentlyContinue
+  }
+  Write-Host "Installed $TrayTaskName tray icon for logon."
+} else {
+  Write-Warning "pythonw.exe not found; tray icon task was not installed."
+}
 Write-Host "Installed $TaskName for startup, logon, and resume from sleep/hibernate."
 Write-Host "Start it now with: Start-ScheduledTask -TaskName '$TaskName'"
+Write-Host "Start tray now with: Start-ScheduledTask -TaskName '$TrayTaskName'"

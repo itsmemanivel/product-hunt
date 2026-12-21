@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import TypedDict
+from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -19,13 +19,23 @@ class GraphState(TypedDict, total=False):
     errors: list[str]
 
 
-def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | None = None):
+def build_graph(
+    llm: LocalOllama | None = None,
+    checkpoint_path: str | Path | None = None,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
+):
     model = llm or LocalOllama()
+
+    def report(stage: str, completed: int, total: int, message: str) -> None:
+        if progress_callback:
+            progress_callback(stage, completed, total, message)
 
     def extract(state: GraphState) -> dict:
         observations: list[dict] = []
         errors: list[str] = list(state.get("errors", []))
-        for document in state.get("documents", []):
+        documents = state.get("documents", [])
+        report("extract", 0, len(documents), "Starting evidence extraction")
+        for index, document in enumerate(documents, start=1):
             try:
                 result = model.structured(
                     Observation,
@@ -37,12 +47,14 @@ def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | No
                 source = document.get("source", "unknown")
                 document_id = document.get("document_id", "unknown")
                 errors.append(f"extract skipped {source}/{document_id}: {type(exc).__name__}")
+            report("extract", index, len(documents), f"Extracted {index}/{len(documents)} documents")
         return {"observations": observations, "errors": errors}
 
     def cluster(state: GraphState) -> dict:
         observations = state.get("observations", [])
         if not observations:
             return {"observations": []}
+        report("cluster", 0, 1, "Clustering observations")
         assignments = model.structured(
             ClusterAssignments,
             "Group observations only when they describe the same customer job, trigger, failure, workaround, and desired outcome. Use stable lowercase hyphenated job slugs. Keep distinct businesses separate.",
@@ -54,6 +66,7 @@ def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | No
             if item:
                 item["cluster"] = assignment.cluster
                 item["aliases"] = assignment.aliases
+        report("cluster", 1, 1, "Observation clustering complete")
         return {"observations": list(by_id.values())}
 
     def score(state: GraphState) -> dict:
@@ -62,19 +75,24 @@ def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | No
         for item in state.get("observations", []):
             if item.get("problem"):
                 by_cluster.setdefault(item.get("cluster") or "unclustered", []).append(item)
-        for cluster_name, items in by_cluster.items():
+        clusters = list(by_cluster.items())
+        report("score", 0, len(clusters), "Scoring opportunities")
+        for index, (cluster_name, items) in enumerate(clusters, start=1):
             opportunity = model.structured(
                 Opportunity,
                 "Create one evidence-backed opportunity. Score only supported evidence. Keep unknown facts null. The rejection review must remain hold until the adversarial node runs.",
                 {"cluster": cluster_name, "observations": items, "review": RejectionReview().model_dump(), "score": Score(demand=0, frequency=0, severity=0, payment=0, gap=0, reach=0, feasibility=0, recurring=0, interests=0).model_dump()},
             )
             opportunities.append(opportunity.model_dump())
+            report("score", index, len(clusters), f"Scored {index}/{len(clusters)} opportunity clusters")
         return {"opportunities": opportunities}
 
     def reject(state: GraphState) -> dict:
         updated: list[dict] = []
         errors: list[str] = list(state.get("errors", []))
-        for item in state.get("opportunities", []):
+        opportunities = state.get("opportunities", [])
+        report("review", 0, len(opportunities), "Running rejection reviews")
+        for index, item in enumerate(opportunities, start=1):
             try:
                 review = model.structured(
                     RejectionReview,
@@ -86,6 +104,7 @@ def build_graph(llm: LocalOllama | None = None, checkpoint_path: str | Path | No
                 errors.append(f"rejection review skipped: {type(exc).__name__}")
             item["review"] = review.model_dump()
             updated.append(item)
+            report("review", index, len(opportunities), f"Reviewed {index}/{len(opportunities)} opportunities")
         return {"opportunities": updated, "errors": errors}
 
     def publish(state: GraphState) -> dict:

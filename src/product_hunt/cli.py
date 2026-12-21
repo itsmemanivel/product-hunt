@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from typing import Callable
 
 from .graph import build_graph
 from .report import render_markdown
@@ -11,9 +12,18 @@ from .schemas import ResearchBatch
 from .storage import ArtifactStore
 
 
-def run_batch(input_path: str, output_path: str | None = None) -> Path:
+def run_batch(
+    input_path: str,
+    output_path: str | None = None,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
+) -> Path:
     batch = ResearchBatch.model_validate_json(Path(input_path).read_text(encoding="utf-8"))
-    graph = build_graph(checkpoint_path=Path(os.getenv("PRODUCT_HUNT_DATA_DIR", "data")) / "checkpoints.sqlite3")
+    if progress_callback:
+        progress_callback("load", 0, len(batch.documents), f"Loaded {len(batch.documents)} documents")
+    graph = build_graph(
+        checkpoint_path=Path(os.getenv("PRODUCT_HUNT_DATA_DIR", "data")) / "checkpoints.sqlite3",
+        progress_callback=progress_callback,
+    )
     result = graph.invoke(
         {"run_id": batch.run_id, "documents": [d.model_dump() for d in batch.documents]},
         config={"configurable": {"thread_id": batch.run_id}},

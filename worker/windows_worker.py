@@ -14,6 +14,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from product_hunt.storage import ArtifactStore, CloudJobStore, ObjectStorage
 from product_hunt.cli import run_batch
 from product_hunt.ollama_runtime import ensure_ollama
+from worker.progress import WorkerProgress
 
 
 def notify_discord(object_store: ObjectStorage, run_id: str, report_key: str, markdown_key: str) -> None:
@@ -83,12 +84,14 @@ def main() -> None:
             job = local_store.claim_next()
         if job:
             job_id, payload = job
+            progress = WorkerProgress(payload.get("run_id", job_id), os.getenv("PRODUCT_HUNT_DATA_DIR", "data"))
             try:
                 input_path = payload["input_path"]
                 if cloud_job and payload.get("input_object"):
                     input_path = str(Path(os.getenv("PRODUCT_HUNT_DATA_DIR", "data")) / "runs" / payload["run_id"] / "input.json")
                     object_store.download_file(payload["input_object"], input_path)
-                output = run_batch(input_path, payload.get("output_path"))
+                progress.update("load", 0, 0, "Downloading research input")
+                output = run_batch(input_path, payload.get("output_path"), progress.update)
                 if cloud_job:
                     report_key = f"runs/{payload['run_id']}/reports/{payload['run_id']}.json"
                     markdown_path = Path(output).parent / f"{payload['run_id']}.md"
@@ -102,12 +105,16 @@ def main() -> None:
                         print(f"Discord notification failed: {notify_error}")
                 else:
                     local_store.complete(job_id)
+                progress.update("complete", 1, 1, "Report completed")
+                progress.close()
                 print(f"completed {job_id}: {output}")
             except Exception as exc:
                 if cloud_job:
                     cloud_store.complete(job_id, "failed", type(exc).__name__)
                 else:
                     local_store.complete(job_id, "failed")
+                progress.update("failed", 0, 0, f"Failed: {type(exc).__name__}")
+                progress.close()
                 print(f"failed {job_id}: {exc}")
         if poll_once:
             break
