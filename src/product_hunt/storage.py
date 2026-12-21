@@ -98,6 +98,16 @@ class ObjectStorage:
         client.download_file(self.bucket, key, str(target))
         return True
 
+    def presigned_url(self, key: str, expires_in: int = 604800) -> str | None:
+        client = self._client()
+        if client is None:
+            return None
+        return client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self.bucket, "Key": key},
+            ExpiresIn=expires_in,
+        )
+
 
 class CloudJobStore:
     """Supabase PostgreSQL queue used between the VPS collector and Windows worker."""

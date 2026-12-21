@@ -6,12 +6,33 @@ import sys
 import time
 from pathlib import Path
 
+import httpx
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from product_hunt.storage import ArtifactStore, CloudJobStore, ObjectStorage
 from product_hunt.cli import run_batch
 from product_hunt.ollama_runtime import ensure_ollama
+
+
+def notify_discord(object_store: ObjectStorage, run_id: str, report_key: str, markdown_key: str) -> None:
+    webhook_url = os.getenv("DISCORD_WEBHOOK_URL")
+    if not webhook_url:
+        return
+    expires_in = int(os.getenv("DISCORD_REPORT_URL_TTL_SECONDS", "604800"))
+    report_url = object_store.presigned_url(report_key, expires_in)
+    markdown_url = object_store.presigned_url(markdown_key, expires_in)
+    if not report_url or not markdown_url:
+        raise RuntimeError("R2 presigned report URLs are unavailable")
+    content = (
+        f"**Product Hunt research completed**\n"
+        f"Run: `{run_id}`\n"
+        f"[Download JSON report]({report_url}) · [Read Markdown report]({markdown_url})\n"
+        f"Links expire in {expires_in // 86400} days."
+    )
+    response = httpx.post(webhook_url, json={"content": content}, timeout=15.0)
+    response.raise_for_status()
 
 
 def heartbeat(store: ArtifactStore, worker_id: str) -> None:
@@ -71,9 +92,14 @@ def main() -> None:
                 if cloud_job:
                     report_key = f"runs/{payload['run_id']}/reports/{payload['run_id']}.json"
                     markdown_path = Path(output).parent / f"{payload['run_id']}.md"
+                    markdown_key = f"runs/{payload['run_id']}/reports/{payload['run_id']}.md"
                     object_store.upload_file(output, report_key)
-                    object_store.upload_file(markdown_path, f"runs/{payload['run_id']}/reports/{payload['run_id']}.md")
+                    object_store.upload_file(markdown_path, markdown_key)
                     cloud_store.complete(job_id)
+                    try:
+                        notify_discord(object_store, payload["run_id"], report_key, markdown_key)
+                    except Exception as notify_error:
+                        print(f"Discord notification failed: {notify_error}")
                 else:
                     local_store.complete(job_id)
                 print(f"completed {job_id}: {output}")
