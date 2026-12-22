@@ -88,9 +88,9 @@ def test_unverified_quote_is_not_cached(tmp_path):
     codex_analysis.invoke.return_value = {"data": {"findings": [
         dict(document_id="d0", cluster="x", problem="p", customer="c", quote="invented",
              workaround=None, payment_evidence=None)]}, "tokens": 1}
-    with pytest.raises(ValueError, match="Unsupported"):
-        codex_analysis.analyze(batch(), tmp_path)
-    assert not list(tmp_path.rglob("*.json"))
+    result = codex_analysis.analyze(batch(), tmp_path)
+    assert result.data["opportunities"] == []
+    assert list(tmp_path.rglob("*.json"))
 
 
 def test_upload_retry_reuses_report_and_lost_lease_cannot_publish(tmp_path):
@@ -121,7 +121,7 @@ def test_discord_retries_separately(tmp_path, engine):
     jobs.httpx.post.side_effect = None
     jobs.deliver(queue, objects)
     queue.notification_result.assert_called_with("job", 1, True)
-    assert jobs.LABELS[engine] in jobs.httpx.post.call_args.kwargs["json"]["content"]
+    assert jobs.DISCORD_TITLES[engine] in jobs.httpx.post.call_args.kwargs["json"]["content"]
     queue.finish.assert_not_called()
 
 

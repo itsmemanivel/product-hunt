@@ -157,11 +157,21 @@ def analyze(batch: ResearchBatch, directory: Path, *, benchmark=False) -> Result
 
         def check_extraction(value):
             ids = set()
+            valid = []
+            rejected = 0
             for item in value.findings:
                 if (item.document_id in ids or not item.quote.strip()
                         or item.quote not in texts.get(item.document_id, "")):
-                    raise ValueError("Unsupported or duplicate evidence")
+                    rejected += 1
+                    continue
                 ids.add(item.document_id)
+                valid.append(item)
+            # Treat model citations as untrusted. Keep valid findings from the
+            # batch, but do not fail the complete run because one finding used
+            # an unknown document ID, repeated an ID, or invented a quote.
+            value.findings = valid
+            if rejected:
+                print(f"extract: discarded {rejected} invalid evidence item(s)", flush=True)
 
         extracted = ask(f"extract-{number}", Extraction,
                         "Identify at most one recurring customer problem per document. Skip irrelevant "

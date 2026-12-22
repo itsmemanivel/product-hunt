@@ -78,17 +78,30 @@ scp.exe $bundle "$($droplet):/root/product-hunt-broker.tar.gz"
 Run as root:
 
 ```bash
+# The upload placed the archive in /root. Move it into the installation area.
+mkdir -p /opt/product-hunt
+mv product-hunt-broker.tar.gz /opt/product-hunt/product-hunt-broker.tar.gz
+
+# Extract the broker files.
+cd /opt/product-hunt
+tar --no-same-owner -xzf product-hunt-broker.tar.gz
+
 apt-get update
 apt-get install -y python3-venv sudo bubblewrap time
 useradd --system --create-home --home-dir /var/lib/product-hunt --shell /usr/sbin/nologin researchbroker 2>/dev/null || true
 install -d -o root -g root -m 0755 /opt/product-hunt
 install -d -o root -g root -m 0700 /etc/product-hunt
 install -d -o researchbroker -g researchbroker -m 0700 /var/lib/product-hunt
-cd /opt/product-hunt
-tar --no-same-owner -xzf /root/product-hunt-broker.tar.gz
 chmod -R go-w cloud src
 python3 -m venv venv
 venv/bin/python -m pip install -r cloud/collector_requirements.txt
+```
+
+Confirm that extraction succeeded:
+
+```bash
+test -f /opt/product-hunt/cloud/codex_runner.py && echo "broker files extracted"
+test -f /opt/product-hunt/cloud/product-hunt-codex.service && echo "systemd files extracted"
 ```
 
 Confirm Codex login:

@@ -165,7 +165,7 @@ def test_collect_to_three_notifications(queue, monkeypatch, tmp_path):
     assert webhook.call_count == 3
     for index, engine in enumerate(("codex", "ollama", "comparison")):
         content = webhook.call_args_list[index].kwargs["json"]["content"]
-        assert jobs.LABELS[engine] in content
+        assert jobs.DISCORD_TITLES[engine] in content
         for ext in ("json", "md"):
             assert f"runs/staging/{engine}/attempt-1/report.{ext}" in content
     with queue._connect() as con:
