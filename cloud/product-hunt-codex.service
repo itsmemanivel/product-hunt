@@ -1,0 +1,19 @@
+[Unit]
+Description=Product Hunt Codex broker (one job)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=researchbroker
+WorkingDirectory=/opt/product-hunt
+EnvironmentFile=/etc/product-hunt/broker.env
+Environment=PYTHONPATH=/opt/product-hunt/src
+Environment=PRODUCT_HUNT_DATA_DIR=/var/lib/product-hunt
+ExecStart=/opt/product-hunt/venv/bin/python -m product_hunt.codex_worker
+UMask=0077
+Nice=10
+MemoryHigh=320M
+MemoryMax=400M
+TimeoutStartSec=2h
+KillMode=control-group

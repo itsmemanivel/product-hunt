@@ -105,7 +105,8 @@ def run(config: CollectorConfig | None = None) -> Path:
     }
     job_id = f"research:{config.run_id}"
     if object_store.enabled and (os.getenv("DB_CONNECTION_STRING") or os.getenv("CLOUD_DATABASE_URL")):
-        CloudJobStore().enqueue(job_id, config.run_id, payload)
+        dual = os.getenv("ENABLE_CODEX", "false").strip().lower() == "true"
+        CloudJobStore().enqueue(job_id, config.run_id, payload, dual=dual)
     else:
         ArtifactStore(root).enqueue(job_id, payload)
     return manifest_path

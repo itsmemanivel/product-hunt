@@ -1,0 +1,11 @@
+services:
+  collectors:
+    environment:
+      ENABLE_CODEX: "true"
+    volumes:
+      - type: bind
+        source: /var/lib/product-hunt/collector.lock
+        target: /run/product-hunt-collector.lock
+        read_only: true
+        bind:
+          create_host_path: false

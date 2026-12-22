@@ -15,6 +15,7 @@ class GraphState(TypedDict, total=False):
     documents: list[dict]
     observations: list[dict]
     opportunities: list[dict]
+    candidates: list[dict]
     coverage_notes: list[str]
     errors: list[str]
 
@@ -42,7 +43,13 @@ def build_graph(
                     "Extract one evidence record from this source. Never infer missing facts; use null or unknown. Keep the exact quote short and contiguous.",
                     document,
                 )
-                observations.append(result.model_dump())
+                # Preserve shared source identities for cross-engine comparison.
+                record = result.model_dump()
+                if document.get("document_id"):
+                    record["observation_id"] = document["document_id"]
+                record["source_url"] = str(document["source_url"])
+                record["source"] = document["source"]
+                observations.append(record)
             except Exception as exc:
                 source = document.get("source", "unknown")
                 document_id = document.get("document_id", "unknown")
@@ -83,7 +90,10 @@ def build_graph(
                 "Create one evidence-backed opportunity. Score only supported evidence. Keep unknown facts null. The rejection review must remain hold until the adversarial node runs.",
                 {"cluster": cluster_name, "observations": items, "review": RejectionReview().model_dump(), "score": Score(demand=0, frequency=0, severity=0, payment=0, gap=0, reach=0, feasibility=0, recurring=0, interests=0).model_dump()},
             )
-            opportunities.append(opportunity.model_dump())
+            record = opportunity.model_dump()
+            record["cluster"] = cluster_name
+            record["supporting_observation_ids"] = [item["observation_id"] for item in items]
+            opportunities.append(record)
             report("score", index, len(clusters), f"Scored {index}/{len(clusters)} opportunity clusters")
         return {"opportunities": opportunities}
 
@@ -117,7 +127,7 @@ def build_graph(
             ))
             if isinstance(score, int) and score >= 80 and all(review.get(k) == "pass" for k in ("free", "independence", "purchases", "platform", "frequency", "acquisition", "feature")):
                 survivors.append(item)
-        return {"opportunities": survivors[:3]}
+        return {"opportunities": survivors[:3], "candidates": state.get("opportunities", [])}
 
     graph = StateGraph(GraphState)
     graph.add_node("extract", extract)
