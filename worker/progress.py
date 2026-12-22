@@ -89,6 +89,9 @@ class WorkerProgress:
             percent = sum(self.weights[name] for name in stages[: stages.index(stage)]) * 100
             if total:
                 percent += self.weights[stage] * (completed / total) * 100
+        elif stage not in {"load", "complete", "failed", "waiting"}:
+            # Unknown progress stages must never crash the worker loop.
+            percent = 0.0
         elapsed = time.monotonic() - self.started
         eta = None
         if 0 < percent < 100 and elapsed > 2:
