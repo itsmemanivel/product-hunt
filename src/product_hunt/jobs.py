@@ -19,6 +19,11 @@ from .schemas import ResearchState
 from .storage import Claim, CloudJobStore, ObjectStorage
 
 LABELS = {"ollama": "Ollama", "codex": "ChatGPT / Codex", "comparison": "Consolidated"}
+DISCORD_TITLES = {
+    "ollama": "Product Hunt research completed · Ollama",
+    "codex": "Product Hunt research completed · ChatGPT / Codex",
+    "comparison": "Product Hunt consolidated research completed",
+}
 
 
 class QuotaExceeded(Exception):
@@ -44,7 +49,7 @@ def notify_discord(objects: ObjectStorage, run_id: str, engine: str, report: str
     if not all(links):
         raise RuntimeError("Cannot sign both reports")
     message = (
-        f"**{LABELS[engine]} research completed**\nRun: `{run_id}`\n"
+        f"**{DISCORD_TITLES[engine]}**\nRun: `{run_id}`\n"
         f"[Markdown report]({links[1]}) · [JSON report]({links[0]})\n"
         f"Links valid for {ttl // 60} minutes."
     )
