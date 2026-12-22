@@ -43,6 +43,17 @@ def test_opportunity_supplies_missing_nested_defaults():
     assert value["review"]["platform"] == "hold"
 
 
+def test_opportunity_normalizes_null_and_numeric_text_fields():
+    value = _normalize_model_data(Opportunity, {
+        "customer": None,
+        "gap": 0,
+        "score": {},
+        "review": {},
+    })
+    assert value["customer"] == "Unknown customer"
+    assert value["gap"] == "0"
+
+
 def test_cluster_assignments_normalizes_bare_array_and_missing_fields():
     value = _normalize_model_data(ClusterAssignments, {
         "assignments": [{"observation_id": "obs-1"}],
@@ -50,6 +61,17 @@ def test_cluster_assignments_normalizes_bare_array_and_missing_fields():
     assert value["assignments"][0]["observation_id"] == "obs-1"
     assert value["assignments"][0]["cluster"] == "unclustered"
     assert value["assignments"][0]["aliases"] == []
+
+
+def test_cluster_assignments_converts_model_lists_to_strings():
+    value = _normalize_model_data(ClusterAssignments, {
+        "assignments": [
+            {"observation_id": "obs-1", "cluster": []},
+            {"observation_id": "obs-2", "cluster": ["texturesloadslowdriving"]},
+        ],
+    })
+    assert value["assignments"][0]["cluster"] == "unclustered"
+    assert value["assignments"][1]["cluster"] == "texturesloadslowdriving"
 
 
 def test_rejection_review_supplies_safe_defaults():

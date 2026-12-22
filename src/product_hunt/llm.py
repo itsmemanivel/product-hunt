@@ -102,9 +102,18 @@ def _normalize_model_data(schema: Type[T], data: object) -> object:
         }:
             normalized["commercial_signal"] = "unknown"
     elif schema.__name__ == "Opportunity":
-        normalized.setdefault("cluster", "unclustered")
-        normalized.setdefault("problem", "Unknown problem")
-        normalized.setdefault("customer", "Unknown customer")
+        for key, fallback in (
+            ("cluster", "unclustered"),
+            ("problem", "Unknown problem"),
+            ("customer", "Unknown customer"),
+        ):
+            value = normalized.get(key)
+            if value is None or not isinstance(value, str):
+                normalized[key] = fallback if value is None else str(value)
+        for key in ("workaround", "gap", "channel", "risk", "next_action"):
+            value = normalized.get(key)
+            if value is not None and not isinstance(value, str):
+                normalized[key] = str(value)
         if not isinstance(normalized.get("score"), dict):
             normalized["score"] = {}
         if not isinstance(normalized.get("review"), dict):
@@ -156,16 +165,22 @@ def _normalize_model_data(schema: Type[T], data: object) -> object:
         if not isinstance(assignments, list):
             normalized["assignments"] = []
         else:
-            normalized["assignments"] = [
-                {
+            normalized_assignments = []
+            for item in assignments:
+                if not isinstance(item, dict):
+                    continue
+                cluster = item.get("cluster", "unclustered")
+                if isinstance(cluster, list):
+                    cluster = ", ".join(str(value).strip() for value in cluster if str(value).strip())
+                elif not isinstance(cluster, str):
+                    cluster = str(cluster) if cluster is not None else "unclustered"
+                normalized_assignments.append({
                     "observation_id": item.get("observation_id", ""),
-                    "cluster": item.get("cluster", "unclustered"),
+                    "cluster": cluster or "unclustered",
                     "aliases": item.get("aliases", []) if isinstance(item.get("aliases", []), list) else [],
                     "rationale": item.get("rationale"),
-                }
-                for item in assignments
-                if isinstance(item, dict)
-            ]
+                })
+            normalized["assignments"] = normalized_assignments
     elif schema.__name__ == "RejectionReview":
         normalized = {
             "free": "hold",

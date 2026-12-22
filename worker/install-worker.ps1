@@ -9,8 +9,13 @@ $alternatePython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $python) -and (Test-Path $alternatePython)) { $python = $alternatePython }
 if (-not (Test-Path $python)) { throw "Python environment not found. Expected .venv or .venv310 under $ProjectRoot" }
 
+$pythonw = Join-Path (Split-Path $python -Parent) "pythonw.exe"
+if (-not (Test-Path $pythonw)) { throw "pythonw.exe not found under $ProjectRoot" }
+
 $escapedProjectRoot = [System.Security.SecurityElement]::Escape($ProjectRoot)
-$escapedPython = [System.Security.SecurityElement]::Escape($python)
+$escapedPythonw = [System.Security.SecurityElement]::Escape($pythonw)
+$workerArguments = '-m worker.worker_entry'
+$escapedWorkerArguments = [System.Security.SecurityElement]::Escape($workerArguments)
 $eventSubscription = @"
 <QueryList>
   <Query Id="0" Path="System">
@@ -36,7 +41,7 @@ $taskXml = @"
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
   </Settings>
-  <Actions Context="Author"><Exec><Command>$escapedPython</Command><Arguments>-m worker.windows_worker</Arguments><WorkingDirectory>$escapedProjectRoot</WorkingDirectory></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>$escapedPythonw</Command><Arguments>$escapedWorkerArguments</Arguments><WorkingDirectory>$escapedProjectRoot</WorkingDirectory></Exec></Actions>
 </Task>
 "@
 $xmlPath = Join-Path $env:TEMP "product-hunt-worker-task.xml"
@@ -48,16 +53,14 @@ try {
   Remove-Item -LiteralPath $xmlPath -Force -ErrorAction SilentlyContinue
 }
 
-$pythonw = Join-Path (Split-Path $python -Parent) "pythonw.exe"
 if (Test-Path $pythonw) {
-  $escapedPythonw = [System.Security.SecurityElement]::Escape($pythonw)
   $trayXml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.4">
   <RegistrationInfo><Description>Product Hunt worker progress tray icon.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger><LogonTrigger><Enabled>true</Enabled></LogonTrigger><EventTrigger><Enabled>true</Enabled><Subscription><![CDATA[$eventSubscription]]></Subscription></EventTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>$env:USERDOMAIN\$env:USERNAME</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings><Hidden>true</Hidden><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><AllowStartOnDemand>true</AllowStartOnDemand></Settings>
+  <Settings><Hidden>true</Hidden><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><AllowStartOnDemand>true</AllowStartOnDemand><StartWhenAvailable>true</StartWhenAvailable><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>
   <Actions Context="Author"><Exec><Command>$escapedPythonw</Command><Arguments>-m worker.tray_app</Arguments><WorkingDirectory>$escapedProjectRoot</WorkingDirectory></Exec></Actions>
 </Task>
 "@
