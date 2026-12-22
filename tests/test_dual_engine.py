@@ -71,6 +71,17 @@ def test_codex_checkpoint_and_comparison(tmp_path):
         compare("wrong-run", reports)
 
 
+def test_comparison_accepts_empty_published_lists(tmp_path):
+    reports = {
+        engine: {"run_id": "empty", "engine": engine, "observations": [],
+                 "candidates": [], "opportunities": [], "errors": []}
+        for engine in ("ollama", "codex")
+    }
+    result = compare("empty", reports)
+    assert result["matches"] == []
+    assert "Matches (0)" in render_comparison(result)
+
+
 def test_benchmark_reads_only_and_caps_documents(tmp_path, monkeypatch):
     objects = Mock()
     objects.download_file.side_effect = lambda key, path: path.write_text(batch(30).model_dump_json())

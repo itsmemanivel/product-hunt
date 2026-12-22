@@ -7,6 +7,7 @@ from typing import Callable, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .llm import LocalOllama
+from .requirements_profile import RESEARCH_POLICY
 from .schemas import ClusterAssignments, Observation, Opportunity, Score, RejectionReview
 
 
@@ -40,7 +41,7 @@ def build_graph(
             try:
                 result = model.structured(
                     Observation,
-                    "Extract one evidence record from this source. Never infer missing facts; use null or unknown. Keep the exact quote short and contiguous.",
+                    RESEARCH_POLICY + "\n\nExtract one evidence record from this source. Never infer missing facts; use null or unknown. Keep the exact quote short and contiguous.",
                     document,
                 )
                 # Preserve shared source identities for cross-engine comparison.
@@ -87,7 +88,7 @@ def build_graph(
         for index, (cluster_name, items) in enumerate(clusters, start=1):
             opportunity = model.structured(
                 Opportunity,
-                "Create one evidence-backed opportunity. Score only supported evidence. Keep unknown facts null. The rejection review must remain hold until the adversarial node runs.",
+                    RESEARCH_POLICY + "\n\nCreate one evidence-backed opportunity. Score only supported evidence. Keep unknown facts null. The rejection review must remain hold until the adversarial node runs.",
                 {"cluster": cluster_name, "observations": items, "review": RejectionReview().model_dump(), "score": Score(demand=0, frequency=0, severity=0, payment=0, gap=0, reach=0, feasibility=0, recurring=0, interests=0).model_dump()},
             )
             record = opportunity.model_dump()
@@ -106,7 +107,7 @@ def build_graph(
             try:
                 review = model.structured(
                     RejectionReview,
-                    "Your sole responsibility is to disprove this opportunity. Identify free substitutes, duplicate evidence, weak purchase signals, platform risk, low frequency, acquisition difficulty, and feature commoditization. Use hold when evidence is unavailable.",
+                    RESEARCH_POLICY + "\n\nYour sole responsibility is to disprove this opportunity. Identify free substitutes, duplicate evidence, weak purchase signals, platform risk, low frequency, acquisition difficulty, and feature commoditization. Use hold when evidence is unavailable.",
                     {"opportunity": item, "documents": state.get("documents", []), "observations": state.get("observations", [])},
                 )
             except Exception as exc:

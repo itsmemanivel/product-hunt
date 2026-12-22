@@ -14,14 +14,18 @@ def _candidates(report: dict) -> list[dict]:
     state = ResearchState.model_validate(report)
     urls = {o.observation_id: o.source_url for o in state.observations}
     published = {o.cluster for o in state.opportunities}
-    candidates = report.get("candidates", report["opportunities"])
+    candidates = report.get("candidates") or report.get("opportunities") or []
     rows = []
     for raw in candidates:
         item = Opportunity.model_validate(raw)
+        score = item.score
+        total = score.total if hasattr(score, "total") else sum(
+            value for value in score.model_dump().values() if isinstance(value, (int, float))
+        )
         rows.append({
             "cluster": item.cluster, "problem": item.problem, "customer": item.customer,
-            "score": item.score.total, "published": item.cluster in published,
-            "review": item.review.summary, "risk": item.risk,
+            "score": int(total), "published": item.cluster in published,
+            "review": getattr(item.review, "summary", "") or "", "risk": item.risk,
             "sources": sorted({urls[i] for i in item.supporting_observation_ids if i in urls}),
         })
     return rows
