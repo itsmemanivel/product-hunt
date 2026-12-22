@@ -111,5 +111,6 @@ class ResearchState(BaseModel):
     documents: list[SourceDocument] = Field(default_factory=list)
     observations: list[Observation] = Field(default_factory=list)
     opportunities: list[Opportunity] = Field(default_factory=list)
+    candidates: list[Opportunity] = Field(default_factory=list)
     coverage_notes: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)

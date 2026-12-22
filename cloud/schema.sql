@@ -21,6 +21,28 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE INDEX IF NOT EXISTS jobs_pending_idx ON jobs(status, updated_at);
 
+-- Additive migration: pre-existing research jobs belong to the Windows worker.
+ALTER TABLE jobs
+  ADD COLUMN IF NOT EXISTS engine TEXT NOT NULL DEFAULT 'ollama'
+    CHECK (engine IN ('ollama', 'codex', 'comparison')),
+  ADD COLUMN IF NOT EXISTS attempt_count INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS model TEXT,
+  ADD COLUMN IF NOT EXISTS duration_seconds DOUBLE PRECISION,
+  ADD COLUMN IF NOT EXISTS tokens_used BIGINT,
+  ADD COLUMN IF NOT EXISTS report_object_key TEXT,
+  ADD COLUMN IF NOT EXISTS markdown_object_key TEXT,
+  ADD COLUMN IF NOT EXISTS notification_status TEXT,
+  ADD COLUMN IF NOT EXISTS notification_attempts INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS notify_after TIMESTAMPTZ;
+
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_run_engine_idx ON jobs(run_id, engine)
+  WHERE kind IN ('research', 'comparison');
+CREATE INDEX IF NOT EXISTS jobs_engine_queue_idx ON jobs(engine, status, available_at);
+CREATE INDEX IF NOT EXISTS jobs_notifications_idx ON jobs(notify_after)
+  WHERE notification_status = 'pending';
+
 CREATE TABLE IF NOT EXISTS worker_heartbeats (
   worker_id TEXT PRIMARY KEY,
   status TEXT NOT NULL,

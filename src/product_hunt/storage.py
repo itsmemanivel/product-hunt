@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +110,15 @@ class ObjectStorage:
         )
 
 
+@dataclass(frozen=True)
+class Claim:
+    job_id: str
+    run_id: str
+    engine: str
+    attempt: int
+    payload: dict[str, Any]
+
+
 class CloudJobStore:
     """Supabase PostgreSQL queue used between the VPS collector and Windows worker."""
 
@@ -122,51 +132,121 @@ class CloudJobStore:
             import psycopg
         except ImportError as exc:
             raise RuntimeError("Install psycopg[binary] to use the Supabase job store") from exc
-        return psycopg.connect(self.connection_string)
+        return psycopg.connect(self.connection_string, connect_timeout=10)
 
-    def enqueue(self, job_id: str, run_id: str, payload: dict[str, Any]) -> None:
+    def enqueue(self, job_id: str, run_id: str, payload: dict[str, Any], *, dual: bool = False) -> None:
+        """Publish the entire run atomically. A replay must never reset finished jobs."""
         with self._connect() as con:
-            with con.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO research_runs (run_id, status) VALUES (%s, 'collecting') "
-                    "ON CONFLICT (run_id) DO UPDATE SET status = EXCLUDED.status",
-                    (run_id,),
-                )
-                cur.execute(
-                    "INSERT INTO jobs (job_id, run_id, kind, status, payload) VALUES (%s, %s, 'research', 'pending', %s) "
-                    "ON CONFLICT (job_id) DO UPDATE SET status = 'pending', payload = EXCLUDED.payload, updated_at = now()",
-                    (job_id, run_id, json.dumps(payload)),
+            created = con.execute(
+                "INSERT INTO research_runs (run_id, status) VALUES (%s, 'pending') "
+                "ON CONFLICT DO NOTHING RETURNING run_id", (run_id,),
+            ).fetchone()
+            if not created:
+                return
+            for engine in (("ollama", "codex") if dual else ("ollama",)):
+                con.execute(
+                    "INSERT INTO jobs (job_id, run_id, kind, engine, payload) "
+                    "VALUES (%s, %s, 'research', %s, %s)",
+                    (f"{job_id}:{engine}" if dual else job_id, run_id, engine, json.dumps(payload)),
                 )
 
-    def claim_next(self, worker_id: str) -> tuple[str, dict[str, Any]] | None:
+    def claim_next(self, worker_id: str, engines: tuple[str, ...] = ("ollama",)) -> Claim | None:
         with self._connect() as con:
-            with con.cursor() as cur:
-                cur.execute(
-                    "SELECT job_id, payload FROM jobs WHERE status = 'pending' "
-                    "ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1"
-                )
-                row = cur.fetchone()
-                if not row:
-                    return None
-                cur.execute(
-                    "UPDATE jobs SET status = 'running', claimed_by = %s, claimed_at = now(), updated_at = now() WHERE job_id = %s",
-                    (worker_id, row[0]),
-                )
-                return row[0], row[1]
+            row = con.execute(
+                """WITH candidate AS (
+                       SELECT job_id FROM jobs
+                       WHERE engine = ANY(%s) AND kind IN ('research', 'comparison')
+                         AND ((status = 'pending' AND available_at <= now())
+                              OR (status = 'running' AND lease_expires_at < now()))
+                       ORDER BY (engine = 'comparison') DESC, updated_at, job_id
+                       FOR UPDATE SKIP LOCKED LIMIT 1
+                   )
+                   UPDATE jobs j SET status = 'running', claimed_by = %s, claimed_at = now(),
+                       updated_at = now(), attempt_count = attempt_count + 1, error = NULL,
+                       lease_expires_at = now() + interval '5 minutes'
+                   FROM candidate c WHERE j.job_id = c.job_id
+                   RETURNING j.job_id, j.run_id, j.engine, j.attempt_count, j.payload""",
+                (list(engines), worker_id),
+            ).fetchone()
+            if not row:
+                return None
+            con.execute("UPDATE research_runs SET status='running', completed_at=NULL WHERE run_id=%s", (row[1],))
+            return Claim(*row)
 
-    def complete(self, job_id: str, status: str = "completed", error: str | None = None) -> None:
+    def renew(self, job: Claim) -> bool:
         with self._connect() as con:
-            with con.cursor() as cur:
-                cur.execute(
-                    "UPDATE jobs SET status = %s, error = %s, updated_at = now() WHERE job_id = %s",
-                    (status, error, job_id),
+            return con.execute(
+                """UPDATE jobs SET lease_expires_at=now()+interval '5 minutes', updated_at=now()
+                   WHERE job_id=%s AND attempt_count=%s AND status='running' AND lease_expires_at > now()""",
+                (job.job_id, job.attempt),
+            ).rowcount == 1
+
+    def finish(self, job: Claim, *, report: str | None = None, markdown: str | None = None,
+               model: str | None = None, tokens: int | None = None, error: str | None = None,
+               retry_seconds: int = 0) -> bool:
+        """Fence late attempts. Only the second successful engine queues a comparison."""
+        status = "pending" if retry_seconds else "failed" if error else "completed"
+        if status == "completed" and not (report and markdown):
+            raise ValueError("Both report objects are required")
+        with self._connect() as con:
+            changed = con.execute(
+                """UPDATE jobs SET status=%s, error=%s, updated_at=now(), lease_expires_at=NULL,
+                       model=%s, tokens_used=%s, duration_seconds=extract(epoch FROM now()-claimed_at),
+                       report_object_key=%s, markdown_object_key=%s,
+                       available_at=now()+%s * interval '1 second',
+                       notification_status=%s, notify_after=now()
+                   WHERE job_id=%s AND attempt_count=%s AND status='running' AND lease_expires_at > now()""",
+                (status, error, model, tokens, report, markdown, retry_seconds,
+                 "pending" if status == "completed" else None, job.job_id, job.attempt),
+            ).rowcount
+            if not changed:
+                return False
+            # Serialize sibling completions before reading the other engine's committed result.
+            con.execute("SELECT run_id FROM research_runs WHERE run_id=%s FOR UPDATE", (job.run_id,))
+            rows = con.execute(
+                "SELECT engine,status,report_object_key FROM jobs WHERE run_id=%s "
+                "AND kind IN ('research','comparison')", (job.run_id,),
+            ).fetchall()
+            states = {engine: state for engine, state, key in rows}
+            if ("comparison" not in states and states.get("ollama") == states.get("codex") == "completed"):
+                inputs = {engine: key for engine, _, key in rows}
+                con.execute(
+                    "INSERT INTO jobs(job_id,run_id,kind,engine,payload) "
+                    "VALUES (%s,%s,'comparison','comparison',%s) ON CONFLICT DO NOTHING",
+                    (f"comparison:{job.run_id}", job.run_id,
+                     json.dumps({"run_id": job.run_id, "reports": inputs})),
                 )
-                if status in {"completed", "failed"}:
-                    cur.execute(
-                        "UPDATE research_runs SET status = %s, completed_at = now() "
-                        "WHERE run_id = (SELECT run_id FROM jobs WHERE job_id = %s)",
-                        (status, job_id),
-                    )
+                states["comparison"] = "pending"
+            terminal = all(s in {"completed", "failed"} for s in states.values())
+            parent = ("failed" if "failed" in states.values() else "completed") if terminal else "running"
+            con.execute(
+                "UPDATE research_runs SET status=%s, completed_at=CASE WHEN %s THEN now() END WHERE run_id=%s",
+                (parent, terminal, job.run_id),
+            )
+            return True
+
+    def claim_notification(self, job_id: str | None = None):
+        with self._connect() as con:
+            return con.execute(
+                """WITH candidate AS (
+                       SELECT job_id FROM jobs WHERE notification_status='pending' AND status='completed'
+                         AND notify_after<=now() AND (%s::text IS NULL OR job_id=%s)
+                       ORDER BY notify_after FOR UPDATE SKIP LOCKED LIMIT 1
+                   )
+                   UPDATE jobs j SET notify_after=now()+interval '2 minutes',
+                       notification_attempts=notification_attempts+1
+                   FROM candidate c WHERE j.job_id=c.job_id
+                   RETURNING j.job_id, j.run_id, j.engine, j.report_object_key,
+                             j.markdown_object_key, j.notification_attempts""", (job_id, job_id),
+            ).fetchone()
+
+    def notification_result(self, job_id: str, attempt: int, sent: bool) -> None:
+        with self._connect() as con:
+            con.execute(
+                """UPDATE jobs SET notification_status=%s, notify_after=now()+interval '5 minutes'
+                   WHERE job_id=%s AND notification_attempts=%s AND notification_status='pending'""",
+                ("sent" if sent else "pending", job_id, attempt),
+            )
 
     def heartbeat(self, worker_id: str, capabilities: list[str]) -> None:
         with self._connect() as con:

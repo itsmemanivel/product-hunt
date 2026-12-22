@@ -68,6 +68,7 @@ web_modules/
 # dotenv environment variable files
 .env
 .env.*
+broker.env
 !.env.example
 
 # Python environments and generated research state

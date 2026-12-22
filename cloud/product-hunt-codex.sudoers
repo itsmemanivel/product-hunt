@@ -1,0 +1,1 @@
+researchbroker ALL=(codexworker) NOPASSWD: /usr/bin/python3 -I /opt/product-hunt/cloud/codex_runner.py
