@@ -10,6 +10,19 @@ def _slug(value: str) -> str:
     return "-".join(re.findall(r"\w+", value.lower().replace("_", " ")))
 
 
+# Shared evidence is the most reliable cross-engine signal, but one engine strips
+# the signed query string from source URLs and the other keeps it, so raw-string
+# comparison found no shared sources. Canonicalize both sides before matching.
+def _canon_url(url: str) -> str:
+    base = str(url).split("#", 1)[0].split("?", 1)[0]
+    return base.rstrip("/")
+
+
+# Minimum problem-text overlap (Jaccard over slug words) to pair two candidates
+# that cite shared evidence. 0.5 was strict enough to reject genuine matches.
+_MIN_PROBLEM_SIMILARITY = 0.34
+
+
 def _candidates(report: dict) -> list[dict]:
     state = ResearchState.model_validate(report)
     urls = {o.observation_id: o.source_url for o in state.observations}
@@ -26,7 +39,7 @@ def _candidates(report: dict) -> list[dict]:
             "cluster": item.cluster, "problem": item.problem, "customer": item.customer,
             "score": int(total), "published": item.cluster in published,
             "review": getattr(item.review, "summary", "") or "", "risk": item.risk,
-            "sources": sorted({urls[i] for i in item.supporting_observation_ids if i in urls}),
+            "sources": sorted({_canon_url(urls[i]) for i in item.supporting_observation_ids if i in urls}),
         })
     return rows
 
@@ -47,7 +60,7 @@ def compare(run_id: str, reports: dict[str, dict]) -> dict:
             shared = set(a["sources"]) & set(b["sources"])
             words_a, words_b = (set(_slug(x["problem"]).split("-")) for x in (a, b))
             similarity = len(words_a & words_b) / len(words_a | words_b)
-            if same or (shared and similarity >= 0.5):
+            if same or (shared and similarity >= _MIN_PROBLEM_SIMILARITY):
                 pairs.append((same, len(shared), similarity, i, j))
     matched_left, matched_right = set(), set()
     matches = []

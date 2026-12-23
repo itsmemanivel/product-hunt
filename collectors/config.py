@@ -26,6 +26,33 @@ def json_env(name: str, default: dict | list | None = None):
         raise ValueError(f"{name} must contain valid JSON") from exc
 
 
+# Free-tier-friendly default input for Apify's official Reddit scraper
+# (apify~reddit-scraper, pay-per-event). Comments mode is used deliberately:
+# willingness-to-pay shows up in replies ("I pay $40/mo for X and it's
+# garbage"), not post titles. communityQueries runs each search term INSIDE the
+# named subreddits, which keeps us on real pain posts and off the pinned
+# mega-threads (an 8k-comment "Promote your business" thread would be both noise
+# and a cost blow-up with comments on). NOTE: maxPostsPerCommunity is applied
+# per query, so this is up to 4 queries x 4 communities = 16 post slots.
+# A measured comments run with these settings cost ~$0.08 (~$2.40/month daily);
+# watch the first few runs' meters since per-query yield varies. Override with
+# APIFY_REDDIT_INPUT to match whatever you actually tested.
+_DEFAULT_REDDIT_INPUT = {
+    "scrapeMode": "comments",
+    "communityNames": ["smallbusiness", "Entrepreneur", "SaaS", "freelance"],
+    "communityQueries": ["would pay", "too expensive", "manual process", "looking for an alternative"],
+    "communitySort": "new",
+    "communityTimeFilter": "month",
+    "maxPostsPerCommunity": 1,
+    "commentSort": "top",
+    "maxCommentsPerPost": 6,
+    "maxCommentDepth": 2,
+    "includeCommentReplies": True,
+    "includeCommunityRules": False,
+    "includeNsfw": False,
+}
+
+
 @dataclass(frozen=True)
 class CollectorConfig:
     run_id: str
@@ -54,6 +81,11 @@ class CollectorConfig:
     apify_token: str | None = None
     apify_actor_id: str | None = None
     apify_input: dict = field(default_factory=dict)
+    apify_reddit_token: str | None = None
+    apify_reddit_actor_id: str | None = None
+    apify_reddit_input: dict = field(default_factory=dict)
+    firecrawl_limit: int = 5
+    firecrawl_scrape: bool = False
 
     @classmethod
     def from_env(cls) -> "CollectorConfig":
@@ -87,4 +119,9 @@ class CollectorConfig:
             apify_token=os.getenv("APIFY_TOKEN"),
             apify_actor_id=os.getenv("APIFY_ACTOR_ID", "ricardo_dev~g2-capterra-saas-finder"),
             apify_input=json_env("APIFY_INPUT", {}) or {},
+            apify_reddit_token=os.getenv("APIFY_REDDIT_TOKEN"),
+            apify_reddit_actor_id=os.getenv("APIFY_REDDIT_ACTOR_ID", "apify~reddit-scraper"),
+            apify_reddit_input=json_env("APIFY_REDDIT_INPUT", _DEFAULT_REDDIT_INPUT) or _DEFAULT_REDDIT_INPUT,
+            firecrawl_limit=max(1, int(os.getenv("FIRECRAWL_LIMIT", "5"))),
+            firecrawl_scrape=os.getenv("FIRECRAWL_SCRAPE", "false").strip().lower() == "true",
         )

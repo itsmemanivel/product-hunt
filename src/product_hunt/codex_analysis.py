@@ -12,7 +12,16 @@ from pydantic import BaseModel, Field
 
 from .jobs import QuotaExceeded, Result
 from .requirements_profile import RESEARCH_POLICY
-from .schemas import Observation, Opportunity, ResearchBatch, RejectionReview, Score
+from .schemas import (
+    Observation,
+    Opportunity,
+    ResearchBatch,
+    RejectionReview,
+    Score,
+    publish_threshold,
+    review_disqualified,
+    score_total,
+)
 
 
 class Finding(BaseModel):
@@ -233,8 +242,18 @@ def analyze(batch: ResearchBatch, directory: Path, *, benchmark=False) -> Result
                      check_review).reviews[0]
         reviewed.append(Opportunity(**item.model_dump(), review=review).model_dump())
 
-    survivors = [item for item in reviewed if sum(item["score"].values()) >= 80
-                 and all(item["review"][key] == "pass" for key in RejectionReview.model_fields if key != "summary")]
+    # Rank the full funnel and split off the strict publish tier. An idea is
+    # held back only when it is below the (configurable) publish bar or a
+    # rejection dimension is an explicit "reject"; a "hold" no longer blocks it.
+    threshold = publish_threshold()
+    for item in reviewed:
+        item["total_score"] = score_total(item["score"])
+        item["disqualified"] = review_disqualified(item["review"])
+    reviewed.sort(key=lambda item: item["total_score"], reverse=True)
+    survivors = [
+        item for item in reviewed
+        if item["total_score"] >= threshold and not item["disqualified"]
+    ]
     return Result({
         "run_id": batch.run_id, "observations": observations, "candidates": reviewed,
         "opportunities": survivors[:3], "documents_processed": len(records),

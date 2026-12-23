@@ -150,10 +150,15 @@ def _normalize_model_data(schema: Type[T], data: object) -> object:
             score = dict(score)
             for key, maximum in maxima.items():
                 value = score.get(key, 0)
-                if isinstance(value, (int, float)):
-                    score[key] = round(value * maximum) if 0 <= value <= 1 else round(value)
-                else:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    # Non-numeric (or a bool masquerading as int) means "unknown".
                     score[key] = 0
+                elif isinstance(value, float) and 0.0 < value < 1.0:
+                    # A fractional 0-1 confidence scales onto the dimension maximum.
+                    score[key] = round(value * maximum)
+                else:
+                    # Already an absolute point value: 1 means 1 point, not 1*maximum.
+                    score[key] = round(value)
                 score[key] = max(0, min(maximum, score[key]))
             normalized["score"] = score
         if isinstance(normalized.get("review"), str):

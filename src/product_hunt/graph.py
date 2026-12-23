@@ -8,7 +8,16 @@ from langgraph.graph import END, START, StateGraph
 
 from .llm import LocalOllama
 from .requirements_profile import RESEARCH_POLICY
-from .schemas import ClusterAssignments, Observation, Opportunity, Score, RejectionReview
+from .schemas import (
+    ClusterAssignments,
+    Observation,
+    Opportunity,
+    Score,
+    RejectionReview,
+    publish_threshold,
+    review_disqualified,
+    score_total,
+)
 
 
 class GraphState(TypedDict, total=False):
@@ -119,16 +128,22 @@ def build_graph(
         return {"opportunities": updated, "errors": errors}
 
     def publish(state: GraphState) -> dict:
-        survivors = []
+        # Annotate every scored opportunity, then split into a strict publish
+        # tier and the full ranked funnel. "candidates" keeps the complete,
+        # score-sorted set so the report and the cross-engine comparison can
+        # always surface the strongest signals — even when none clear the bar.
+        scored: list[dict] = []
         for item in state.get("opportunities", []):
-            review = item.get("review", {})
-            score = sum(item.get("score", {}).get(key, 0) for key in (
-                "demand", "frequency", "severity", "payment", "gap", "reach",
-                "feasibility", "recurring", "interests",
-            ))
-            if isinstance(score, int) and score >= 80 and all(review.get(k) == "pass" for k in ("free", "independence", "purchases", "platform", "frequency", "acquisition", "feature")):
-                survivors.append(item)
-        return {"opportunities": survivors[:3], "candidates": state.get("opportunities", [])}
+            item["total_score"] = score_total(item.get("score", {}))
+            item["disqualified"] = review_disqualified(item.get("review", {}))
+            scored.append(item)
+        scored.sort(key=lambda it: it["total_score"], reverse=True)
+        threshold = publish_threshold()
+        opportunities = [
+            item for item in scored
+            if item["total_score"] >= threshold and not item["disqualified"]
+        ]
+        return {"opportunities": opportunities[:3], "candidates": scored}
 
     graph = StateGraph(GraphState)
     graph.add_node("extract", extract)
