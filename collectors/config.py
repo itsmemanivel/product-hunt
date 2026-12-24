@@ -84,6 +84,7 @@ class CollectorConfig:
     apify_reddit_token: str | None = None
     apify_reddit_actor_id: str | None = None
     apify_reddit_input: dict = field(default_factory=dict)
+    apify_reddit_interval_seconds: int = 43200
     firecrawl_limit: int = 5
     firecrawl_scrape: bool = False
 
@@ -122,6 +123,7 @@ class CollectorConfig:
             apify_reddit_token=os.getenv("APIFY_REDDIT_TOKEN"),
             apify_reddit_actor_id=os.getenv("APIFY_REDDIT_ACTOR_ID", "apify~reddit-scraper"),
             apify_reddit_input=json_env("APIFY_REDDIT_INPUT", _DEFAULT_REDDIT_INPUT) or _DEFAULT_REDDIT_INPUT,
+            apify_reddit_interval_seconds=max(60, int(os.getenv("APIFY_REDDIT_INTERVAL_SECONDS", "43200"))),
             firecrawl_limit=max(1, int(os.getenv("FIRECRAWL_LIMIT", "5"))),
             firecrawl_scrape=os.getenv("FIRECRAWL_SCRAPE", "false").strip().lower() == "true",
         )
