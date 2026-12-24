@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
@@ -114,3 +115,60 @@ class ResearchState(BaseModel):
     candidates: list[Opportunity] = Field(default_factory=list)
     coverage_notes: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+
+
+# --- Shared gating helpers (used by both engines and the report) -------------
+# Kept in one place so the Ollama graph, the Codex analyzer, and the report
+# agree on how a score becomes a published opportunity or a candidate.
+
+SCORE_KEYS: tuple[str, ...] = tuple(Score.model_fields)
+# The seven adversarial rejection dimensions (everything on RejectionReview
+# except the free-text ``summary``).
+REVIEW_DIMS: tuple[str, ...] = tuple(k for k in RejectionReview.model_fields if k != "summary")
+
+# Defaults preserve the original 80/100 publish bar; both are overridable so the
+# bar can be calibrated against the real score distribution without code edits.
+DEFAULT_PUBLISH_THRESHOLD = 80
+DEFAULT_CANDIDATE_THRESHOLD = 50
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def publish_threshold() -> int:
+    """Minimum total score (0-100) for an opportunity to be published."""
+    return _env_int("PUBLISH_THRESHOLD", DEFAULT_PUBLISH_THRESHOLD)
+
+
+def candidate_threshold() -> int:
+    """Minimum total score (0-100) for an idea to count as a candidate worth triage."""
+    return _env_int("CANDIDATE_THRESHOLD", DEFAULT_CANDIDATE_THRESHOLD)
+
+
+def score_total(score: "Score | dict | None") -> int:
+    """Total an opportunity score whether it is a Score model or a plain dict."""
+    if isinstance(score, Score):
+        return score.total
+    if isinstance(score, dict):
+        return sum(int(score.get(key, 0) or 0) for key in SCORE_KEYS)
+    return 0
+
+
+def review_disqualified(review: "RejectionReview | dict | None") -> bool:
+    """A review disqualifies an idea only when a dimension is an explicit ``reject``.
+
+    ``hold`` (evidence unavailable) is intentionally *not* disqualifying — the
+    adversarial reviewer defaults to ``hold``, so requiring every dimension to be
+    ``pass`` made publishing effectively impossible.
+    """
+    if isinstance(review, RejectionReview):
+        data = review.model_dump()
+    elif isinstance(review, dict):
+        data = review
+    else:
+        return False
+    return any(data.get(dim) == "reject" for dim in REVIEW_DIMS)

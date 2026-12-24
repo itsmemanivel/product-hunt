@@ -21,10 +21,16 @@ class FirecrawlCollector:
         for query in self.config.firecrawl_queries:
             if len(documents) >= self.policy.max_items:
                 break
+            body = {"query": query, "limit": self.config.firecrawl_limit}
+            # Scraping each result costs far more credits than search alone. On
+            # the free tier, default to search-only (titles + snippets already
+            # carry a lot of the signal); set FIRECRAWL_SCRAPE=true to opt in.
+            if self.config.firecrawl_scrape:
+                body["scrapeOptions"] = {"formats": ["markdown"]}
             response = ctx.client.post(
                 "https://api.firecrawl.dev/v2/search",
                 headers={"Authorization": f"Bearer {self.config.firecrawl_api_key}", "Content-Type": "application/json"},
-                json={"query": query, "limit": 10, "scrapeOptions": {"formats": ["markdown"]}},
+                json=body,
             )
             response.raise_for_status()
             payload = response_json(response, self.name)

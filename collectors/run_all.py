@@ -17,6 +17,7 @@ from product_hunt.storage import ArtifactStore, CloudJobStore, ObjectStorage
 
 from .apple_store import AppleStoreCollector
 from .apify import ApifyCollector
+from .apify_reddit import RedditApifyCollector
 from .base import CollectorContext, CollectorError
 from .config import CollectorConfig
 from .firecrawl import FirecrawlCollector
@@ -37,6 +38,7 @@ def build_collectors(config: CollectorConfig):
         "rss": RSSCollector(config),
         "firecrawl": FirecrawlCollector(config),
         "apify": ApifyCollector(config),
+        "apify_reddit": RedditApifyCollector(config),
     }
     return [all_collectors[name] for name in config.enabled_sources if name in all_collectors]
 
