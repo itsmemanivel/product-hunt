@@ -138,16 +138,20 @@ class CloudJobStore:
     def enqueue(self, job_id: str, run_id: str, payload: dict[str, Any], *, dual: bool = False) -> None:
         """Publish the entire run atomically. A replay must never reset finished jobs."""
         with self._connect() as con:
-            created = con.execute(
+            row = con.execute(
                 "INSERT INTO research_runs (run_id, status) VALUES (%s, 'pending') "
-                "ON CONFLICT DO NOTHING RETURNING run_id", (run_id,),
+                "ON CONFLICT (run_id) DO UPDATE SET status = "
+                "CASE WHEN research_runs.status = 'collecting' THEN 'pending' "
+                "ELSE research_runs.status END "
+                "RETURNING status", (run_id,),
             ).fetchone()
-            if not created:
+            if not row or row[0] in {'running', 'completed'}:
                 return
             for engine in (("ollama", "codex") if dual else ("ollama",)):
                 con.execute(
                     "INSERT INTO jobs (job_id, run_id, kind, engine, payload) "
-                    "VALUES (%s, %s, 'research', %s, %s)",
+                    "VALUES (%s, %s, 'research', %s, %s) "
+                    "ON CONFLICT (job_id) DO NOTHING",
                     (f"{job_id}:{engine}" if dual else job_id, run_id, engine, json.dumps(payload)),
                 )
 
