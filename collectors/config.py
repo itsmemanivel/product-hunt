@@ -81,10 +81,18 @@ class CollectorConfig:
     apify_token: str | None = None
     apify_actor_id: str | None = None
     apify_input: dict = field(default_factory=dict)
+    apify_g2_capterra_token: str | None = None
+    apify_g2_actor_id: str | None = None
+    apify_g2_input: dict = field(default_factory=dict)
+    apify_capterra_actor_id: str | None = None
+    apify_capterra_input: dict = field(default_factory=dict)
+    apify_rotation_enabled: bool = False
+    apify_rotation_timezone: str = "Asia/Kolkata"
     apify_reddit_token: str | None = None
     apify_reddit_actor_id: str | None = None
     apify_reddit_input: dict = field(default_factory=dict)
     apify_reddit_interval_seconds: int = 43200
+    apify_review_interval_seconds: int = 86400
     firecrawl_limit: int = 5
     firecrawl_scrape: bool = False
 
@@ -120,10 +128,18 @@ class CollectorConfig:
             apify_token=os.getenv("APIFY_TOKEN"),
             apify_actor_id=os.getenv("APIFY_ACTOR_ID", "ricardo_dev~g2-capterra-saas-finder"),
             apify_input=json_env("APIFY_INPUT", {}) or {},
+            apify_g2_capterra_token=os.getenv("APIFY_G2_CAPTERRA_TOKEN") or os.getenv("APIFY_TOKEN"),
+            apify_g2_actor_id=os.getenv("APIFY_G2_ACTOR_ID"),
+            apify_g2_input=json_env("APIFY_G2_INPUT", {}) or {},
+            apify_capterra_actor_id=os.getenv("APIFY_CAPTERRA_ACTOR_ID"),
+            apify_capterra_input=json_env("APIFY_CAPTERRA_INPUT", {}) or {},
+            apify_rotation_enabled=os.getenv("APIFY_ROTATION_ENABLED", "false").strip().lower() == "true",
+            apify_rotation_timezone=os.getenv("APIFY_ROTATION_TIMEZONE", "Asia/Kolkata"),
             apify_reddit_token=os.getenv("APIFY_REDDIT_TOKEN"),
             apify_reddit_actor_id=os.getenv("APIFY_REDDIT_ACTOR_ID", "apify~reddit-scraper"),
             apify_reddit_input=json_env("APIFY_REDDIT_INPUT", _DEFAULT_REDDIT_INPUT) or _DEFAULT_REDDIT_INPUT,
             apify_reddit_interval_seconds=max(60, int(os.getenv("APIFY_REDDIT_INTERVAL_SECONDS", "43200"))),
+            apify_review_interval_seconds=max(60, int(os.getenv("APIFY_REVIEW_INTERVAL_SECONDS", "86400"))),
             firecrawl_limit=max(1, int(os.getenv("FIRECRAWL_LIMIT", "5"))),
             firecrawl_scrape=os.getenv("FIRECRAWL_SCRAPE", "false").strip().lower() == "true",
         )

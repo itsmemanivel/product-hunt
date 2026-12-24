@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+import time
 from pathlib import Path
 
 import httpx
@@ -16,7 +19,7 @@ from product_hunt.schemas import ResearchBatch, SourceDocument
 from product_hunt.storage import ArtifactStore, CloudJobStore, ObjectStorage
 
 from .apple_store import AppleStoreCollector
-from .apify import ApifyCollector
+from .apify_g2 import ApifyCollector
 from .apify_reddit import RedditApifyCollector
 from .base import CollectorContext, CollectorError
 from .config import CollectorConfig
@@ -29,6 +32,13 @@ from .rss import RSSCollector
 
 
 def build_collectors(config: CollectorConfig):
+    review_name = "apify_g2"
+    if config.apify_rotation_enabled:
+        try:
+            local_day = datetime.now(ZoneInfo(config.apify_rotation_timezone)).date()
+        except Exception:
+            local_day = datetime.now(timezone.utc).date()
+        review_name = "apify_g2" if local_day.toordinal() % 2 == 0 else "apify_capterra"
     all_collectors = {
         "reddit": RedditCollector(config),
         "github": GitHubCollector(config),
@@ -37,7 +47,11 @@ def build_collectors(config: CollectorConfig):
         "chrome_store": ChromeStoreCollector(config),
         "rss": RSSCollector(config),
         "firecrawl": FirecrawlCollector(config),
-        "apify": ApifyCollector(config),
+        "apify": ApifyCollector(config, name=review_name,
+                                actor_id=config.apify_g2_actor_id if review_name == "apify_g2" else config.apify_capterra_actor_id,
+                                input_payload=config.apify_g2_input if review_name == "apify_g2" else config.apify_capterra_input),
+        "apify_g2": ApifyCollector(config, name="apify_g2", actor_id=config.apify_g2_actor_id, input_payload=config.apify_g2_input),
+        "apify_capterra": ApifyCollector(config, name="apify_capterra", actor_id=config.apify_capterra_actor_id, input_payload=config.apify_capterra_input),
         "apify_reddit": RedditApifyCollector(config),
     }
     return [all_collectors[name] for name in config.enabled_sources if name in all_collectors]
@@ -51,10 +65,37 @@ def run(config: CollectorConfig | None = None) -> Path:
     notes: list[str] = []
     manifests = []
     all_documents: list[SourceDocument] = []
+    event_store = None
+    if os.getenv("DB_CONNECTION_STRING") or os.getenv("CLOUD_DATABASE_URL"):
+        try:
+            event_store = CloudJobStore()
+            event_store.record_event(service="collector", event_type="run_started", run_id=config.run_id,
+                                     payload={"enabled_sources": config.enabled_sources})
+        except Exception:
+            event_store = None
     with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True) as client:
         for collector in build_collectors(config):
+            started_at = datetime.now(timezone.utc).isoformat()
+            started_monotonic = time.monotonic()
+            telemetry = None
+            if os.getenv("DB_CONNECTION_STRING") or os.getenv("CLOUD_DATABASE_URL"):
+                try:
+                    telemetry = CloudJobStore()
+                    telemetry.record_collector_source(
+                        run_id=config.run_id, source=collector.name, status="running",
+                        started_at=started_at,
+                        actor_id=getattr(collector, "actor_id", None),
+                    )
+                except Exception as exc:
+                    notes.append(f"telemetry unavailable for {collector.name}: {type(exc).__name__}")
             if not collector.policy.enabled:
                 notes.append(f"{collector.name} disabled by policy")
+                if telemetry:
+                    telemetry.record_collector_source(
+                        run_id=config.run_id, source=collector.name, status="skipped",
+                        started_at=started_at, actor_id=getattr(collector, "actor_id", None),
+                        notes=["disabled by policy"],
+                    )
                 continue
             ctx = CollectorContext(
                 run_id=config.run_id,
@@ -70,9 +111,32 @@ def run(config: CollectorConfig | None = None) -> Path:
                 all_documents.extend(documents)
                 manifests.append({"source": collector.name, "documents": len(documents), "path": str(path), "terms_url": collector.policy.terms_url})
                 notes.extend(ctx.notes)
+                if telemetry:
+                    skipped = sum(1 for note in ctx.notes if "skipped" in note and "item" in note)
+                    telemetry.record_collector_source(
+                        run_id=config.run_id, source=collector.name, status="completed",
+                        started_at=started_at, returned_items=len(documents) + skipped,
+                        accepted_documents=len(documents), skipped_items=skipped,
+                        actor_id=getattr(collector, "actor_id", None),
+                        notes=ctx.notes,
+                    )
+                if event_store:
+                    event_store.record_event(service="collector", event_type="source_completed",
+                                             run_id=config.run_id, source=collector.name,
+                                             payload={"accepted_documents": len(documents), "notes": ctx.notes})
             except (CollectorError, httpx.HTTPError, ValueError) as exc:
                 notes.append(f"{collector.name} failed: {exc}")
                 manifests.append({"source": collector.name, "documents": 0, "error": str(exc), "terms_url": collector.policy.terms_url})
+                if telemetry:
+                    telemetry.record_collector_source(
+                        run_id=config.run_id, source=collector.name, status="failed",
+                        started_at=started_at, actor_id=getattr(collector, "actor_id", None),
+                        notes=ctx.notes if 'ctx' in locals() else [], error=str(exc),
+                    )
+                if event_store:
+                    event_store.record_event(service="collector", event_type="source_failed",
+                                             run_id=config.run_id, source=collector.name,
+                                             severity="error", payload={"error": str(exc)})
     manifest = {"run_id": config.run_id, "non_commercial": True, "manifests": manifests, "notes": notes}
     manifest_path = root / "runs" / config.run_id / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -111,6 +175,9 @@ def run(config: CollectorConfig | None = None) -> Path:
         CloudJobStore().enqueue(job_id, config.run_id, payload, dual=dual)
     else:
         ArtifactStore(root).enqueue(job_id, payload)
+    if event_store:
+        event_store.record_event(service="collector", event_type="run_completed", run_id=config.run_id,
+                                 payload={"documents": len(all_documents), "sources": len(manifests)})
     return manifest_path
 
 

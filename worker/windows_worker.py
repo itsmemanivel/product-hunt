@@ -18,6 +18,7 @@ from product_hunt.jobs import Result, deliver, execute
 from product_hunt.comparison import compare
 from product_hunt.cli import run_batch
 from product_hunt.ollama_runtime import ensure_ollama
+from product_hunt.telemetry import ship_events
 from worker.progress import WorkerProgress, write_waiting
 
 
@@ -133,6 +134,12 @@ def main() -> None:
         if cloud_store:
             deliver(cloud_store, object_store)
             try:
+                try:
+                    shipped = ship_events(cloud_store)
+                    if shipped:
+                        print(f"Shipped {shipped} telemetry events to Grafana", flush=True)
+                except Exception as exc:
+                    print(f"Telemetry shipper unavailable: {type(exc).__name__}", flush=True)
                 cloud_store.heartbeat(worker_id, ["windows", "ollama", "comparison", "r2"])
                 if not ollama_ready:
                     claim = cloud_store.claim_next(worker_id, ("comparison",))

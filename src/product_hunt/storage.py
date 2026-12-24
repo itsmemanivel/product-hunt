@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -149,6 +150,73 @@ class CloudJobStore:
                     "VALUES (%s, %s, 'research', %s, %s)",
                     (f"{job_id}:{engine}" if dual else job_id, run_id, engine, json.dumps(payload)),
                 )
+
+    def record_collector_source(
+        self,
+        *,
+        run_id: str,
+        source: str,
+        status: str,
+        started_at: str,
+        returned_items: int = 0,
+        accepted_documents: int = 0,
+        skipped_items: int = 0,
+        actor_id: str | None = None,
+        notes: list[str] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Upsert source-level collector telemetry without affecting collection."""
+        with self._connect() as con:
+            con.execute(
+                """INSERT INTO collector_source_runs
+                   (source_run_id, run_id, source, status, started_at, completed_at,
+                    duration_seconds, returned_items, accepted_documents, skipped_items,
+                    actor_id, notes, error)
+                   VALUES (%s, %s, %s, %s, %s::timestamptz,
+                           CASE WHEN %s IN ('completed','skipped','failed') THEN now() END,
+                           CASE WHEN %s IN ('completed','skipped','failed')
+                                THEN extract(epoch FROM now() - %s::timestamptz) END,
+                           %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (run_id, source) DO UPDATE SET
+                     status=EXCLUDED.status, completed_at=EXCLUDED.completed_at,
+                     duration_seconds=EXCLUDED.duration_seconds,
+                     returned_items=EXCLUDED.returned_items,
+                     accepted_documents=EXCLUDED.accepted_documents,
+                     skipped_items=EXCLUDED.skipped_items,
+                     actor_id=EXCLUDED.actor_id, notes=EXCLUDED.notes, error=EXCLUDED.error""",
+                (str(uuid.uuid4()), run_id, source, status, started_at, status, status,
+                 started_at, returned_items, accepted_documents, skipped_items, actor_id,
+                 json.dumps(notes or []), error),
+            )
+
+    def record_event(self, *, service: str, event_type: str, run_id: str | None = None,
+                     job_id: str | None = None, source: str | None = None,
+                     severity: str = "info", payload: dict[str, Any] | None = None) -> None:
+        with self._connect() as con:
+            con.execute(
+                """INSERT INTO telemetry_events
+                   (service, event_type, run_id, job_id, source, severity, payload)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (service, event_type, run_id, job_id, source, severity,
+                 json.dumps(payload or {})),
+            )
+
+    def unsent_events(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                """SELECT event_id, occurred_at, service, event_type, run_id, job_id,
+                          source, severity, payload
+                   FROM telemetry_events WHERE loki_sent_at IS NULL
+                   ORDER BY event_id LIMIT %s""", (limit,)
+            ).fetchall()
+        return [dict(zip(("event_id", "occurred_at", "service", "event_type", "run_id",
+                          "job_id", "source", "severity", "payload"), row)) for row in rows]
+
+    def mark_events_sent(self, event_ids: list[int]) -> None:
+        if not event_ids:
+            return
+        with self._connect() as con:
+            con.execute("UPDATE telemetry_events SET loki_sent_at=now() WHERE event_id = ANY(%s)", (event_ids,))
 
     def claim_next(self, worker_id: str, engines: tuple[str, ...] = ("ollama",)) -> Claim | None:
         with self._connect() as con:
