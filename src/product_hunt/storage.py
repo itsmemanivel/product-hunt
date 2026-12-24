@@ -151,6 +151,15 @@ class CloudJobStore:
                     (f"{job_id}:{engine}" if dual else job_id, run_id, engine, json.dumps(payload)),
                 )
 
+    def ensure_research_run(self, run_id: str) -> None:
+        """Create the parent run before source telemetry references it."""
+        with self._connect() as con:
+            con.execute(
+                "INSERT INTO research_runs (run_id, status) VALUES (%s, 'collecting') "
+                "ON CONFLICT (run_id) DO NOTHING",
+                (run_id,),
+            )
+
     def record_collector_source(
         self,
         *,

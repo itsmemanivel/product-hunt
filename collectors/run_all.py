@@ -69,6 +69,7 @@ def run(config: CollectorConfig | None = None) -> Path:
     if os.getenv("DB_CONNECTION_STRING") or os.getenv("CLOUD_DATABASE_URL"):
         try:
             event_store = CloudJobStore()
+            event_store.ensure_research_run(config.run_id)
             event_store.record_event(service="collector", event_type="run_started", run_id=config.run_id,
                                      payload={"enabled_sources": config.enabled_sources})
         except Exception:
