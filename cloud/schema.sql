@@ -83,3 +83,45 @@ CREATE TABLE IF NOT EXISTS feedback (
   note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+
+######################################################
+###############  TELEMETRY TABLES  ###################
+######################################################
+
+-- One row per source execution. This makes empty, misconfigured, or degraded
+-- collectors visible without inspecting R2 objects manually.
+CREATE TABLE IF NOT EXISTS collector_source_runs (
+  source_run_id UUID PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES research_runs(run_id),
+  source TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'skipped', 'failed')),
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at TIMESTAMPTZ,
+  duration_seconds DOUBLE PRECISION,
+  returned_items INTEGER NOT NULL DEFAULT 0,
+  accepted_documents INTEGER NOT NULL DEFAULT 0,
+  skipped_items INTEGER NOT NULL DEFAULT 0,
+  actor_id TEXT,
+  notes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  error TEXT,
+  UNIQUE(run_id, source)
+);
+
+CREATE INDEX IF NOT EXISTS collector_source_runs_status_idx
+  ON collector_source_runs(status, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS telemetry_events (
+  event_id BIGSERIAL PRIMARY KEY,
+  occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  service TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  run_id TEXT REFERENCES research_runs(run_id),
+  job_id TEXT REFERENCES jobs(job_id),
+  source TEXT,
+  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('debug','info','warning','error')),
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  loki_sent_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS telemetry_events_shipper_idx ON telemetry_events(loki_sent_at, occurred_at);
+CREATE INDEX IF NOT EXISTS telemetry_events_lookup_idx ON telemetry_events(run_id, occurred_at DESC);

@@ -208,12 +208,34 @@ comparison  completed
 
 Droplet:
 
-```bash
+```sh
+# Check Codex timer
 systemctl status product-hunt-codex.timer --no-pager
+
+# View Codex logs
 journalctl -u product-hunt-codex.service -n 50 --no-pager
+
+# View collector logs
 docker compose -f docker-compose.deploy.yml logs --tail=50 collectors
+
+# Check memory
 free -h
+
+# Check container usage
 docker stats --no-stream
+
+# Check the next scheduled run:
+systemctl list-timers product-hunt-codex.timer
+
+# Check the latest executions:
+journalctl -u product-hunt-codex.service -n 100 --no-pager
+
+# Follow live execution:
+journalctl -u product-hunt-codex.service -f
+
+# Check whether a Codex process is currently running:
+systemctl status product-hunt-codex.service --no-pager
+pgrep -af codex
 ```
 
 Windows:

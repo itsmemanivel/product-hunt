@@ -208,6 +208,10 @@ Stop-ScheduledTask -TaskName ProductHuntResearchTray -ErrorAction SilentlyContin
 powershell.exe -ExecutionPolicy Bypass -File .\worker\install-worker.ps1
 Start-ScheduledTask -TaskName ProductHuntResearchWorker
 Start-ScheduledTask -TaskName ProductHuntResearchTray
+
+Get-ScheduledTask -TaskName ProductHuntResearchWorker,ProductHuntResearchTray
+Get-Content .\logs\worker.log -Tail 50
+Get-ChildItem .\logs\jobs | Sort-Object LastWriteTime -Descending | Select-Object -First 5
 ```
 
 Do not run the worker from an interactive terminal for normal use. The scheduled task is intended to start it at logon, startup, and resume from sleep.
